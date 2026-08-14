@@ -1,0 +1,13 @@
+{
+  // Put this into ~/.config/kilo/kilo.jsonc  OR  <project>/.kilo/kilo.jsonc
+  // Do NOT commit real tokens. Use env A2A_TOKEN.
+  "$schema": "https://app.kilo.ai/config.json",
+  "plugin": [
+    [
+      "D:/work/kilocode-main/examples/a2a-kilo-bridge/plugin.ts",
+      {
+        "baseUrl": "http://127.0.0.1:52020"
+      }
+    ]
+  ]
+}
