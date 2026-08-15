@@ -12,6 +12,10 @@
   margin-top: 0;
 }
 
+.chat-input > .chat-context-strip + .prompt-input-container {
+  margin-top: 0;
+}
+
 :root {
   --session-action-radius: 6px;
 }

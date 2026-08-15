@@ -273,6 +273,7 @@ interface SessionContextValue {
     context?: string,
     review?: ReviewMessageData,
     origin?: string | null,
+    a2aExperts?: import("../types/messages/webview-messages").A2AExpertInfo[],
   ) => void
   sendCommand: (
     command: string,
@@ -2274,14 +2275,13 @@ export const SessionProvider: ParentComponent = (props) => {
     context?: string,
     review?: ReviewMessageData,
     origin?: string | null,
+    a2aExperts?: import("../types/messages/webview-messages").A2AExpertInfo[],
   ) {
     if (!server.isConnected()) {
       console.warn("[Kilo New] Cannot send message: not connected")
       return
     }
-
     const messageID = Identifier.ascending("message")
-
     const sid = origin === undefined ? currentSessionID() : (origin ?? undefined)
     const selection = providerID && modelID ? { providerID, modelID } : selected(sid)
     recordModelUsage(selection?.providerID, selection?.modelID)
@@ -2341,6 +2341,7 @@ export const SessionProvider: ParentComponent = (props) => {
       files,
       review,
       agentManagerContext: context,
+      a2aExperts,
     })
   }
 
@@ -3091,8 +3092,6 @@ export const SessionProvider: ParentComponent = (props) => {
 
 export function useSession(): SessionContextValue {
   const context = useContext(SessionContext)
-  if (!context) {
-    throw new Error("useSession must be used within a SessionProvider")
-  }
+  if (!context) throw new Error("useSession must be used within a SessionProvider")
   return context
 }

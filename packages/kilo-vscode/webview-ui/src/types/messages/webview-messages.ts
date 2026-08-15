@@ -21,6 +21,36 @@ import type { MemoryShowMessage, MemoryOperationMessage, RequestMemoryMessage } 
 // Messages FROM webview TO extension
 // ============================================
 
+export interface A2AExpertInfo {
+  agentId: string
+  name: string
+  description: string
+  url?: string
+  skills?: Array<{ id: string; name: string; description: string; type?: string }>
+}
+
+export interface SkillHubInfo {
+  id: string
+  slug: string
+  name: string
+  description: string
+  version?: string
+  source?: string
+  accessLevel?: string
+  categoryName?: string
+  authorDisplayName?: string
+  downloadCount?: number
+  invokeCount?: number
+  starCount?: number
+  inLibrary?: boolean
+  /** Local install state merged by extension. */
+  installStatus?: "missing" | "installed" | "update"
+  localVersion?: string
+  localPath?: string
+  /** store = marketplace row; local = disk-only (not in store). */
+  origin?: "store" | "local"
+}
+
 export interface SendMessageRequest {
   type: "sendMessage"
   projectId?: string
@@ -36,6 +66,10 @@ export interface SendMessageRequest {
   review?: ReviewMessageData
   agentManagerContext?: string
   contextDirectory?: string
+  /** Selected A2A expert preferences for this turn (main model still orchestrates). */
+  a2aExperts?: A2AExpertInfo[]
+  /** @deprecated prefer a2aExperts */
+  a2aExpert?: A2AExpertInfo
 }
 
 export interface AbortRequest {
@@ -243,6 +277,15 @@ export interface OpenMarketplacePanelRequest {
   directory?: string
 }
 
+export interface OpenTasksBoardRequest {
+  type: "openTasksBoard"
+}
+
+export interface OpenTaskInChatRequest {
+  type: "openTaskInChat"
+  text: string
+}
+
 export interface OpenAgentManagerRequest {
   type: "openAgentManager"
 }
@@ -257,6 +300,54 @@ export interface OpenKiloClawRequest {
 
 export interface RequestAgentsMessage {
   type: "requestAgents"
+}
+
+export interface RequestA2AExpertsMessage {
+  type: "requestA2AExperts"
+}
+
+export interface RequestSkillHubMessage {
+  type: "requestSkillHub"
+}
+
+export interface InstallSkillHubMessage {
+  type: "installSkillHub"
+  slug: string
+}
+
+export interface UninstallSkillHubMessage {
+  type: "uninstallSkillHub"
+  slug: string
+}
+
+export interface RequestMulticaIssuesMessage {
+  type: "requestMulticaIssues"
+}
+
+export interface UpdateMulticaIssueStatusMessage {
+  type: "updateMulticaIssueStatus"
+  issueId: string
+  status: string
+}
+
+export interface PostMulticaCommentMessage {
+  type: "postMulticaComment"
+  issueId: string
+  content: string
+  commentType?: "comment" | "progress_update"
+}
+
+export interface RequestPolicySyncMessage {
+  type: "requestPolicySync"
+  mode?: string
+  expertId?: string
+  force?: boolean
+}
+
+export interface SyncProjectPolicyMessage {
+  type: "syncProjectPolicy"
+  mode?: string
+  expertId?: string
 }
 
 export interface RequestSkillsMessage {
@@ -1402,6 +1493,8 @@ export type WebviewMessage =
   | OpenVSCodeSettingsRequest
   | OpenConfigFileRequest
   | OpenMarketplacePanelRequest
+  | OpenTasksBoardRequest
+  | OpenTaskInChatRequest
   | OpenAgentManagerRequest
   | OpenAdvancedWorktreeRequest
   | OpenKiloClawRequest
@@ -1415,6 +1508,15 @@ export type WebviewMessage =
   | RequestProvidersMessage
   | CompactRequest
   | RequestAgentsMessage
+  | RequestA2AExpertsMessage
+  | RequestSkillHubMessage
+  | InstallSkillHubMessage
+  | UninstallSkillHubMessage
+  | RequestMulticaIssuesMessage
+  | UpdateMulticaIssueStatusMessage
+  | PostMulticaCommentMessage
+  | RequestPolicySyncMessage
+  | SyncProjectPolicyMessage
   | RequestSkillsMessage
   | RequestAgentRequirementsMessage
   | RequestCommandsMessage

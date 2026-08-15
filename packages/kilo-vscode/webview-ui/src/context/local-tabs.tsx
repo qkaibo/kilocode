@@ -33,11 +33,7 @@ import {
   promotePendingDraftDiscard,
 } from "../utils/draft-store"
 import { moveTab, reorderTabs } from "../utils/tab-order"
-
-interface LocalTabsState extends Record<string, unknown> {
-  sidebarSessionTabIDs?: string[]
-  sidebarActiveSessionTabID?: string
-}
+import { patchPersist, readPersist } from "../lib/persist-webview-state"
 
 interface LocalTabsValue {
   ids: Accessor<string[]>
@@ -63,9 +59,9 @@ export const LocalTabsProvider: ParentComponent = (props) => {
   const vscode = useVSCode()
   const server = useServer()
   const session = useSession()
-  const saved = vscode.getState<LocalTabsState>()
+  const saved = readPersist(vscode)
   const pending = () => `${PENDING_TAB_PREFIX}${crypto.randomUUID()}`
-  const init = restoreTabs(saved?.sidebarSessionTabIDs, saved?.sidebarActiveSessionTabID, pending)
+  const init = restoreTabs(saved.sidebarSessionTabIDs, saved.sidebarActiveSessionTabID, pending)
   const [ids, setIds] = createSignal(init.ids)
   const [active, setActive] = createSignal(init.active)
   const [cloud, setCloud] = createSignal<string>()
@@ -162,8 +158,7 @@ export const LocalTabsProvider: ParentComponent = (props) => {
     const tabs = real()
     const tab = active()
     const selected = tab && !isPendingTab(tab) ? tab : undefined
-    const prev = vscode.getState<LocalTabsState>() ?? {}
-    vscode.setState({ ...prev, sidebarSessionTabIDs: tabs, sidebarActiveSessionTabID: selected })
+    patchPersist(vscode, { sidebarSessionTabIDs: tabs, sidebarActiveSessionTabID: selected })
   }
   createEffect(() => {
     real()

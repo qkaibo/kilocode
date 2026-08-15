@@ -9,9 +9,15 @@ import { WorkStyleProvider } from "./context/work-style"
 import { useSession } from "./context/session"
 import { LocalTabsProvider, useLocalTabs } from "./context/local-tabs"
 import { ProviderShell } from "./context/provider-shell"
+import { ExpertSelectionProvider } from "./context/expert-selection"
 import { ChatView } from "./components/chat"
 import { SidebarEmptyState } from "./components/chat/SidebarEmptyState"
 import { SidebarTopBar } from "./components/chat/SidebarTopBar"
+import { SidebarMainTabs } from "./components/chat/SidebarMainTabs"
+import { ExpertsView } from "./components/chat/ExpertsView"
+import { SkillHubView } from "./components/chat/SkillHubView"
+import { PolicyView } from "./components/chat/PolicyView"
+import { TasksView } from "./components/chat/TasksView"
 import { registerExpandedTaskTool } from "./components/chat/TaskToolExpanded"
 import { registerVscodeToolOverrides } from "./components/chat/VscodeToolOverrides"
 
@@ -25,9 +31,11 @@ import { MigrationWizard } from "./components/migration" // legacy-migration
 import type { Message as SDKMessage, Part as SDKPart } from "@kilocode/sdk/v2"
 import { cycleAgent as cycle } from "./context/session-agent"
 import "./styles/chat.css"
+import "./styles/a2a-experts.css"
 
 type ViewType = "newTask" | "history" | "profile" | "settings" | "subAgentViewer"
 const VALID_VIEWS = new Set<string>(["newTask", "history", "profile", "settings", "subAgentViewer"])
+type MainTab = "chat" | "experts" | "skillhub" | "policy" | "tasks"
 
 /**
  * Bridge our session store to the DataProvider's expected Data shape.
@@ -194,6 +202,7 @@ export const DataBridge: Component<{ children: any }> = (props) => {
 // Inner app component that uses the contexts
 const AppContent: Component = () => {
   const [currentView, setCurrentView] = createSignal<ViewType>("newTask")
+  const [mainTab, setMainTab] = createSignal<MainTab>("chat")
   const [settingsTab, setSettingsTab] = createSignal<string | undefined>()
   // legacy-migration: state-driven flag independent of currentView to avoid
   // race conditions with SettingsEditorProvider's navigate messages.
@@ -212,6 +221,7 @@ const AppContent: Component = () => {
         if (!chat && tabs) tabs.add()
         if (!chat && !tabs) session.clearCurrentSession()
         setCurrentView("newTask")
+        setMainTab("chat")
         break
       }
       case "historyButtonClicked":
@@ -316,9 +326,23 @@ const AppContent: Component = () => {
   // VS Code's native title bar toolbar already covers those. Defaults to
   // true only when unset entirely (e.g. Storybook, which doesn't render the
   // real page HTML).
-  const host = window as { KILO_TOP_BAR?: boolean; KILO_TOP_BAR_SURFACE?: string }
+  const host = window as { KILO_TOP_BAR?: boolean; KILO_TOP_BAR_SURFACE?: string; KILO_SURFACE?: string }
   const showTopBar = host.KILO_TOP_BAR !== false
   const topBarSurface = host.KILO_TOP_BAR_SURFACE ?? "sidebar_title"
+  const tasksBoard = host.KILO_SURFACE === "tasks-board"
+
+  if (tasksBoard) {
+    return (
+      <div class="container tasks-board-panel">
+        <TasksView
+          panel
+          onOpen={() => {
+            /* panel opens chat via openTaskInChat IPC */
+          }}
+        />
+      </div>
+    )
+  }
 
   return (
     <div class="container">
@@ -328,6 +352,9 @@ const AppContent: Component = () => {
           onHistory={() => handleViewAction("historyButtonClicked")}
           surface={topBarSurface}
         />
+      </Show>
+      <Show when={currentView() === "newTask" && !migrationNeeded()}>
+        <SidebarMainTabs tab={mainTab()} onTab={setMainTab} />
       </Show>
       {/* legacy-migration start — state-driven overlay, independent of currentView */}
       <Show
@@ -344,14 +371,42 @@ const AppContent: Component = () => {
             }
           >
             <Match when={currentView() === "newTask"}>
-              <ChatView
-                onSelectSession={handleSelectSession}
-                onShowHistory={() => setCurrentView("history")}
-                onForkMessage={session.status() === "idle" ? handleForkMessage : undefined}
-                continueInWorktree
-                promptBoxId="sidebar:new-task"
-                emptyState={emptyState}
-              />
+              <Show
+                when={mainTab() === "experts"}
+                fallback={
+                  <Show
+                    when={mainTab() === "skillhub"}
+                    fallback={
+                      <Show
+                        when={mainTab() === "policy"}
+                        fallback={
+                          <Show
+                            when={mainTab() === "tasks"}
+                            fallback={
+                              <ChatView
+                                onSelectSession={handleSelectSession}
+                                onShowHistory={() => setCurrentView("history")}
+                                onForkMessage={session.status() === "idle" ? handleForkMessage : undefined}
+                                continueInWorktree
+                                promptBoxId="sidebar:new-task"
+                                emptyState={emptyState}
+                              />
+                            }
+                          >
+                            <TasksView onOpen={() => setMainTab("chat")} />
+                          </Show>
+                        }
+                      >
+                        <PolicyView />
+                      </Show>
+                    }
+                  >
+                    <SkillHubView />
+                  </Show>
+                }
+              >
+                <ExpertsView />
+              </Show>
             </Match>
             <Match when={currentView() === "history"}>
               <HistoryView onSelectSession={handleSelectSession} onBack={() => setCurrentView("newTask")} />
@@ -396,11 +451,13 @@ const App: Component = () => {
       <WorkStyleProvider>
         <ProviderShell.Session>
           <LocalTabsProvider>
-            <ProviderShell.Chat>
-              <DataBridge>
-                <AppContent />
-              </DataBridge>
-            </ProviderShell.Chat>
+            <ExpertSelectionProvider>
+              <ProviderShell.Chat>
+                <DataBridge>
+                  <AppContent />
+                </DataBridge>
+              </ProviderShell.Chat>
+            </ExpertSelectionProvider>
           </LocalTabsProvider>
         </ProviderShell.Session>
       </WorkStyleProvider>

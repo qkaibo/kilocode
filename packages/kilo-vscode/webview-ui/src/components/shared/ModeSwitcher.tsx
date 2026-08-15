@@ -12,6 +12,9 @@ import { PopupSelector } from "./PopupSelector"
 import { Button } from "@kilocode/kilo-ui/button"
 import { useSession } from "../../context/session"
 import { useLanguage } from "../../context/language"
+import { useVSCode } from "../../context/vscode"
+import { useExpertSelection } from "../../context/expert-selection"
+import { syncProjectPolicyNow } from "../../lib/sync-project-policy"
 import type { AgentInfo } from "../../types/messages"
 import { isEnterKeyCommitNotIme } from "../../utils/ime-enter"
 
@@ -203,6 +206,8 @@ interface ModeSwitcherProps {
 
 export const ModeSwitcher: Component<ModeSwitcherProps> = (props) => {
   const session = useSession()
+  const vscode = useVSCode()
+  const experts = useExpertSelection()
   const id = () => props.sessionID?.()
 
   return (
@@ -211,6 +216,11 @@ export const ModeSwitcher: Component<ModeSwitcherProps> = (props) => {
       value={session.selectedAgent(id())}
       onSelect={(name) => {
         session.selectAgent(name, id())
+        syncProjectPolicyNow(vscode.postMessage, {
+          mode: name,
+          expert: experts.expert(),
+          force: true,
+        })
         requestAnimationFrame(() => window.dispatchEvent(new Event("focusPrompt")))
       }}
     />

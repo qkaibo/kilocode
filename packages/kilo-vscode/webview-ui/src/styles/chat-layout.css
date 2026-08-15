@@ -339,6 +339,7 @@
   margin-inline: auto;
 }
 
+.chat-view .chat-context-strip,
 .chat-view .prompt-input-container,
 .chat-view .new-task-button-wrapper {
   box-sizing: border-box;

@@ -406,6 +406,106 @@ export interface AgentsLoadedMessage {
   defaultAgent: string
 }
 
+export interface A2AExpertsLoadedMessage {
+  type: "a2aExpertsLoaded"
+  experts: Array<{
+    agentId: string
+    name: string
+    description: string
+    url?: string
+    skills?: Array<{ id: string; name: string; description: string; type?: string }>
+  }>
+  error?: string
+}
+
+export interface SkillHubLoadedMessage {
+  type: "skillHubLoaded"
+  skills: Array<{
+    id: string
+    slug: string
+    name: string
+    description: string
+    version?: string
+    source?: string
+    accessLevel?: string
+    categoryName?: string
+    authorDisplayName?: string
+    downloadCount?: number
+    invokeCount?: number
+    starCount?: number
+    inLibrary?: boolean
+    installStatus?: "missing" | "installed" | "update"
+    localVersion?: string
+    localPath?: string
+    origin?: "store" | "local"
+  }>
+  error?: string
+}
+
+export interface SkillHubInstallResultMessage {
+  type: "skillHubInstallResult"
+  slug: string
+  success: boolean
+  error?: string
+  reloadPending?: boolean
+  installStatus?: "missing" | "installed" | "update"
+  localVersion?: string
+  localPath?: string
+}
+
+export interface MulticaIssueInfo {
+  id: string
+  identifier: string
+  title: string
+  description: string
+  status: string
+  priority: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface MulticaIssuesLoadedMessage {
+  type: "multicaIssuesLoaded"
+  issues: MulticaIssueInfo[]
+  error?: string
+  configured?: boolean
+  demo?: boolean
+}
+
+export interface MulticaIssueUpdatedMessage {
+  type: "multicaIssueUpdated"
+  issueId: string
+  issue?: MulticaIssueInfo
+  error?: string
+}
+
+export interface MulticaCommentPostedMessage {
+  type: "multicaCommentPosted"
+  issueId: string
+  success: boolean
+  error?: string
+}
+
+export interface ProjectPolicyLoadedMessage {
+  type: "projectPolicyLoaded"
+  status: "synced" | "stale" | "error"
+  policyVersion?: string
+  remoteVersion?: string
+  projectKey?: string
+  packs: Array<{ slug: string; name: string; kind: string; version: string; required?: boolean }>
+  rules: Array<{
+    slug: string
+    title: string
+    severity: string
+    sourcePackSlug: string
+    sourceKind: string
+  }>
+  syncedAt: string
+  rulesDir: string
+  error?: string
+  missingFiles?: string[]
+}
+
 export interface SkillsLoadedMessage {
   type: "skillsLoaded"
   skills: SkillInfo[]
@@ -1329,6 +1429,13 @@ export type ExtensionMessage =
   | SpeechToTextModelsLoadedMessage
   | ProvidersLoadedMessage
   | AgentsLoadedMessage
+  | A2AExpertsLoadedMessage
+  | SkillHubLoadedMessage
+  | SkillHubInstallResultMessage
+  | MulticaIssuesLoadedMessage
+  | MulticaIssueUpdatedMessage
+  | MulticaCommentPostedMessage
+  | ProjectPolicyLoadedMessage
   | SkillsLoadedMessage
   | AgentRequirementsLoadedMessage
   | AgentRequirementsInvalidatedMessage

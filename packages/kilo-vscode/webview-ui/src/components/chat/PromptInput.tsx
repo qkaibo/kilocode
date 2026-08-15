@@ -20,6 +20,7 @@ import { useLanguage } from "../../context/language"
 import { useVSCode } from "../../context/vscode"
 import { useConfig } from "../../context/config"
 import { useProvider } from "../../context/provider"
+import { useExpertSelection } from "../../context/expert-selection"
 import { ModelSelector } from "../shared/ModelSelector"
 import { ModeSwitcher } from "../shared/ModeSwitcher"
 import { SandboxButtonBase, SandboxTooltipContent } from "../shared/SandboxButton"
@@ -77,6 +78,7 @@ import {
   savePromptDraft,
   scrollDrafts,
 } from "../../utils/draft-store"
+import { takePromptPrefill } from "../../lib/prompt-prefill"
 import { ReviewComments } from "./ReviewComments"
 import { partReview, reviewBody } from "../../../../src/shared/review-comments"
 import { isEnterKeyCommitNotIme } from "../../utils/ime-enter"
@@ -177,6 +179,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const { config, globalConfig, settings, features } = useConfig()
   const provider = useProvider()
   const language = useLanguage()
+  const experts = useExpertSelection()
   const vscode = useVSCode()
   const projectMemory = useMemory()
   const sid = () => session.currentSessionID() ?? props.pendingSessionID ?? session.draftSessionID() ?? undefined
@@ -374,10 +377,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       if (prev !== undefined && prev !== key) {
         saveDraft(prev, untrack(text), untrack(reviewComments), untrack(imageAttach.images))
       }
-      const draft = drafts.get(key) ?? ""
+      const seeded = takePromptPrefill()
+      const draft = seeded ?? drafts.get(key) ?? ""
       const pending = reviewDrafts.get(key) ?? []
       const scroll = scrollDrafts.get(key) ?? 0
       setText(draft)
+      if (seeded) saveDraft(key, draft, pending, imageDrafts.get(key) ?? [])
       setReviewComments(pending)
       imageAttach.replace(imageDrafts.get(key) ?? [])
       setEnhancing(false)
@@ -460,6 +465,25 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
   window.addEventListener("newTaskRequest", onNewTaskRequest)
   onCleanup(() => window.removeEventListener("newTaskRequest", onNewTaskRequest))
+
+  const applyPrefill = (next: string) => {
+    setText(next)
+    saveDraft(draftKey(), next, untrack(reviewComments), untrack(imageAttach.images))
+    if (textareaRef) {
+      textareaRef.value = next
+      textareaRef.style.height = "auto"
+      textareaRef.style.height = `${Math.min(textareaRef.scrollHeight, 200)}px`
+    }
+    window.dispatchEvent(new CustomEvent("focusPrompt", { detail: { restore: true } }))
+  }
+  const onPrefillPrompt = (event: Event) => {
+    if (!(event instanceof CustomEvent)) return
+    const next = event.detail?.text
+    if (typeof next !== "string" || !next.trim()) return
+    applyPrefill(next)
+  }
+  window.addEventListener("prefillPrompt", onPrefillPrompt)
+  onCleanup(() => window.removeEventListener("prefillPrompt", onPrefillPrompt))
 
   const captured = new Map<string, ReturnType<typeof readDraft>>()
   const onAgentManagerCaptureDraft = (event: Event) => {
@@ -1246,7 +1270,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         },
       )
     } else {
-      session.sendMessage(message, sel?.providerID, sel?.modelID, attachments, pendingId, context, data, origin ?? null)
+      session.sendMessage(
+        message,
+        sel?.providerID,
+        sel?.modelID,
+        attachments,
+        pendingId,
+        context,
+        data,
+        origin ?? null,
+        experts.experts(),
+      )
     }
 
     drafts.delete(key)

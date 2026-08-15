@@ -215,6 +215,14 @@ function sandboxClient(client: KiloClient | null) {
   return sandbox as (typeof sandbox & SandboxSupportClient) | undefined
 }
 
+type PrefExpert = { agentId: string; name: string; description?: string }
+
+function prefList<T>(many: T[] | undefined, one: T | undefined): T[] | undefined {
+  if (many?.length) return many
+  if (one) return [one]
+  return undefined
+}
+
 // Helper to map agent data to the subset of fields sent to the webview
 const mapAgent = (a: Agent) => ({
   name: a.name,
@@ -318,7 +326,7 @@ type ContextRequestMessage =
   | { type: "requestTerminalContext"; requestId: string; sessionID?: string }
 
 export class KiloProvider implements vscode.WebviewViewProvider, TelemetryPropertiesProvider {
-  public static readonly viewType = "kilo-code.SidebarProvider"
+  public static readonly viewType = "tsbuddy.SidebarProvider"
   private readonly instanceId = crypto.randomUUID()
 
   private webview: vscode.Webview | null = null
@@ -330,7 +338,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   private loginAttempt = 0
   private isWebviewReady = false
   private readonly extensionVersion =
-    vscode.extensions.getExtension("kilocode.kilo-code")?.packageJSON?.version ?? "unknown"
+    vscode.extensions.getExtension("tsbuddy.tsbuddy-code")?.packageJSON?.version ?? "unknown"
   private cachedProvidersMessage: unknown = null
   /**
    * Provider API keys retained extension-side for authenticated model
@@ -456,6 +464,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     | null = null
 
   private createWorktreeHandler: ((baseBranch?: string, branchName?: string) => Promise<void>) | null = null
+
+  private openTaskInChatHandler: ((text: string) => Promise<void>) | null = null
 
   private diffVirtualProvider: import("./DiffVirtualProvider").DiffVirtualProvider | undefined
   private remoteService: RemoteStatusService | null = null
@@ -611,10 +621,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
 
   private openMarketplacePanel(directory: unknown): void {
     if (typeof directory === "string" && directory) {
-      vscode.commands.executeCommand("kilo-code.new.marketplaceButtonClicked", directory)
+      vscode.commands.executeCommand("tsbuddy.new.marketplaceButtonClicked", directory)
       return
     }
-    vscode.commands.executeCommand("kilo-code.new.marketplaceButtonClicked", this.projectDirectory)
+    vscode.commands.executeCommand("tsbuddy.new.marketplaceButtonClicked", this.projectDirectory)
   }
 
   // Strip metadata unused by the webview to keep session switches fast.
@@ -683,7 +693,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
 
     // Re-send ready so the webview can recover after refresh.
     if (serverInfo) {
-      const langConfig = vscode.workspace.getConfiguration("kilo-code.new")
+      const langConfig = vscode.workspace.getConfiguration("tsbuddy.new")
       this.postMessage({
         type: "ready",
         serverInfo,
@@ -771,7 +781,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
 
   private setSidebarVisible(visible: boolean): void {
     this.setStreamVisibility(visible)
-    vscode.commands.executeCommand("setContext", "kilo-code.new.sidebarVisible", visible)
+    vscode.commands.executeCommand("setContext", "tsbuddy.new.sidebarVisible", visible)
     if (!visible && this.opts.focusContext) {
       void vscode.commands.executeCommand("setContext", this.opts.focusContext, false)
     }
@@ -986,6 +996,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.createWorktreeHandler = handler
   }
 
+  public setOpenTaskInChatHandler(handler: (text: string) => Promise<void>): void {
+    this.openTaskInChatHandler = handler
+  }
+
   public attachToWebview(
     webview: vscode.Webview,
     options?: { onBeforeMessage?: (msg: Record<string, unknown>) => Promise<Record<string, unknown> | null> },
@@ -1051,11 +1065,11 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       if (
         await handleSidebarWorktreeMessage(message, {
           post: (msg) => this.postMessage(msg),
-          openAgentManager: () => vscode.commands.executeCommand("kilo-code.new.agentManagerOpen"),
-          openAdvancedWorktree: () => vscode.commands.executeCommand("kilo-code.new.agentManager.advancedWorktree"),
+          openAgentManager: () => vscode.commands.executeCommand("tsbuddy.new.agentManagerOpen"),
+          openAdvancedWorktree: () => vscode.commands.executeCommand("tsbuddy.new.agentManager.advancedWorktree"),
           openChanges: (sessionId?: string, turnId?: string) =>
-            vscode.commands.executeCommand("kilo-code.new.showChanges", { sessionId, turnId }),
-          openProfile: () => vscode.commands.executeCommand("kilo-code.new.profileButtonClicked"),
+            vscode.commands.executeCommand("tsbuddy.new.showChanges", { sessionId, turnId }),
+          openProfile: () => vscode.commands.executeCommand("tsbuddy.new.profileButtonClicked"),
           currentSessionId: this.currentSession?.id,
           createWorktree: async (baseBranch, branchName) => {
             await this.createWorktreeHandler?.(baseBranch, branchName)
@@ -1080,43 +1094,16 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           this.flushPendingReviewComments()
           this.recoverPendingPrompts()
           this.readyResolvers.splice(0).forEach((r) => r())
-          break
-        case "sendMessage": {
-          const msg = message as typeof message & ContextMessage
-          await this.handleSendMessage(
-            message.text,
-            typeof message.messageID === "string" ? message.messageID : undefined,
-            message.sessionID,
-            typeof message.draftID === "string" ? message.draftID : undefined,
-            message.providerID,
-            message.modelID,
-            message.agent,
-            message.variant,
-            parseMessageFiles(message.files),
-            parseReview(message.review, message.text),
-            typeof message.agentManagerContext === "string" ? message.agentManagerContext : undefined,
-            typeof msg.contextDirectory === "string" ? msg.contextDirectory : undefined,
+          this.syncAndSendProjectPolicy({ force: true, quiet: true }).catch((e) =>
+            console.error("[Kilo New] auto policy sync failed:", e),
           )
           break
-        }
-        case "sendCommand": {
-          const msg = message as typeof message & ContextMessage
-          await this.handleSendCommand(
-            message.command,
-            message.arguments,
-            typeof message.messageID === "string" ? message.messageID : undefined,
-            message.sessionID,
-            typeof message.draftID === "string" ? message.draftID : undefined,
-            message.providerID,
-            message.modelID,
-            message.agent,
-            message.variant,
-            parseMessageFiles(message.files),
-            typeof message.agentManagerContext === "string" ? message.agentManagerContext : undefined,
-            typeof msg.contextDirectory === "string" ? msg.contextDirectory : undefined,
-          )
+        case "sendMessage":
+          await this.dispatchSendMessage(message)
           break
-        }
+        case "sendCommand":
+          await this.dispatchSendCommand(message)
+          break
         case "abort":
           this.cancelRetry(message.sessionID ?? "")
           await this.handleAbort(message.sessionID)
@@ -1192,10 +1179,10 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           await handleRefreshProfile(this.authCtx)
           break
         case "openSettingsPanel":
-          vscode.commands.executeCommand("kilo-code.new.settingsButtonClicked", message.tab)
+          vscode.commands.executeCommand("tsbuddy.new.settingsButtonClicked", message.tab)
           break
         case "openKiloClaw":
-          vscode.commands.executeCommand("kilo-code.new.kiloClawOpen")
+          vscode.commands.executeCommand("tsbuddy.new.kiloClawOpen")
           break
         case "openVSCodeSettings":
           vscode.commands.executeCommand("workbench.action.openSettings", message.query)
@@ -1205,6 +1192,20 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           break
         case "openMarketplacePanel":
           this.openMarketplacePanel(message.directory)
+          break
+        case "openTasksBoard":
+          void vscode.commands.executeCommand("tsbuddy.new.tasksBoardOpen")
+          break
+        case "openTaskInChat":
+          if (typeof message.text === "string" && message.text) {
+            const run = this.openTaskInChatHandler
+            if (run) {
+              void run(message.text).catch((e) => console.error("[Kilo New] openTaskInChat failed:", e))
+            } else {
+              this.postMessage({ type: "setChatBoxMessage", text: message.text })
+              this.postMessage({ type: "action", action: "focusInput" })
+            }
+          }
           break
         case "forkSession":
           handleForkSession(this.forkCtx, message.sessionId, message.messageId).catch((e) =>
@@ -1221,7 +1222,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           this.handleReload().catch((e) => console.error("[Kilo New] KiloProvider: Reload failed:", e))
           break
         case "openSubAgentViewer":
-          vscode.commands.executeCommand("kilo-code.new.openSubAgentViewer", message.sessionID, message.title)
+          vscode.commands.executeCommand("tsbuddy.new.openSubAgentViewer", message.sessionID, message.title)
           break
         case "saveImage":
           return saveImage(this.getWorkspaceDirectory(this.currentSession?.id), message)
@@ -1257,6 +1258,45 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           break
         case "requestAgents":
           this.fetchAndSendAgents().catch((e) => console.error("[Kilo New] fetchAndSendAgents failed:", e))
+          break
+        case "requestA2AExperts":
+          this.fetchAndSendA2AExperts().catch((e) => console.error("[Kilo New] fetchAndSendA2AExperts failed:", e))
+          break
+        case "requestSkillHub":
+          this.fetchAndSendSkillHub().catch((e) => console.error("[Kilo New] fetchAndSendSkillHub failed:", e))
+          break
+        case "requestMulticaIssues":
+          this.fetchAndSendMulticaIssues().catch((e) =>
+            console.error("[Kilo New] fetchAndSendMulticaIssues failed:", e),
+          )
+          break
+        case "updateMulticaIssueStatus":
+          this.handleUpdateMulticaIssueStatus(message).catch((e) =>
+            console.error("[Kilo New] updateMulticaIssueStatus failed:", e),
+          )
+          break
+        case "postMulticaComment":
+          this.handlePostMulticaComment(message).catch((e) =>
+            console.error("[Kilo New] postMulticaComment failed:", e),
+          )
+          break
+        case "installSkillHub":
+          this.handleInstallSkillHub(typeof message.slug === "string" ? message.slug : "").catch((e) =>
+            console.error("[Kilo New] installSkillHub failed:", e),
+          )
+          break
+        case "uninstallSkillHub":
+          this.handleUninstallSkillHub(typeof message.slug === "string" ? message.slug : "").catch((e) =>
+            console.error("[Kilo New] uninstallSkillHub failed:", e),
+          )
+          break
+        case "requestPolicySync":
+        case "syncProjectPolicy":
+          this.syncAndSendProjectPolicy({
+            mode: typeof message.mode === "string" ? message.mode : undefined,
+            expertId: typeof message.expertId === "string" ? message.expertId : undefined,
+            force: message.force === true || message.type === "syncProjectPolicy",
+          }).catch((e) => console.error("[Kilo New] syncAndSendProjectPolicy failed:", e))
           break
         case "requestSkills":
           this.fetchAndSendSkills().catch((e) => console.error("[Kilo New] fetchAndSendSkills failed:", e))
@@ -1380,12 +1420,12 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           break
         case "openSettingsTab":
           if (message.tab === "indexing") {
-            await vscode.commands.executeCommand("kilo-code.new.openIndexingSettings")
+            await vscode.commands.executeCommand("tsbuddy.new.openIndexingSettings")
           }
           break
         case "setLanguage":
           await vscode.workspace
-            .getConfiguration("kilo-code.new")
+            .getConfiguration("tsbuddy.new")
             .update("language", message.locale || undefined, vscode.ConfigurationTarget.Global)
           this.connectionService.notifyLanguageChanged(message.locale as string)
           break
@@ -1799,7 +1839,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       this.connectionState = this.connectionService.getConnectionState()
 
       if (serverInfo) {
-        const langConfig = vscode.workspace.getConfiguration("kilo-code.new")
+        const langConfig = vscode.workspace.getConfiguration("tsbuddy.new")
         this.postMessage({
           type: "ready",
           serverInfo,
@@ -2372,7 +2412,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
             continue
           }
           this.storedProviderKeys = storedKeys
-          const settings = vscode.workspace.getConfiguration("kilo-code.new.model")
+          const settings = vscode.workspace.getConfiguration("tsbuddy.new.model")
           const message = {
             type: "providersLoaded",
             providers: indexProvidersById(response.all),
@@ -2829,7 +2869,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
 
   /** Read attention settings from VS Code config and push to webview. */
   private sendNotificationSettings(): void {
-    const attention = vscode.workspace.getConfiguration("kilo-code.new.attention")
+    const attention = vscode.workspace.getConfiguration("tsbuddy.new.attention")
     this.postMessage({
       type: "notificationSettingsLoaded",
       settings: {
@@ -2840,7 +2880,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   }
 
   private sendTimelineSetting(): void {
-    const config = vscode.workspace.getConfiguration("kilo-code.new")
+    const config = vscode.workspace.getConfiguration("tsbuddy.new")
     this.postMessage({
       type: "timelineSettingLoaded",
       visible: config.get<boolean>("showTaskTimeline", true),
@@ -3419,15 +3459,15 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   }
 
   private maxCostSetting(): number {
-    return this.setMaxCost(vscode.workspace.getConfiguration("kilo-code.new").get<number>("maxCost", 0))
+    return this.setMaxCost(vscode.workspace.getConfiguration("tsbuddy.new").get<number>("maxCost", 0))
   }
 
   private commitMessageLanguageSetting(): string {
-    return vscode.workspace.getConfiguration("kilo-code.new").get<string>("languageCommitMessage", "sync")
+    return vscode.workspace.getConfiguration("tsbuddy.new").get<string>("languageCommitMessage", "sync")
   }
 
   private multiProjectSetting(): boolean {
-    return vscode.workspace.getConfiguration("kilo-code.new.experimental").get<boolean>("multiProject", false)
+    return vscode.workspace.getConfiguration("tsbuddy.new.experimental").get<boolean>("multiProject", false)
   }
 
   private async sendIndexingSettings(projectId?: string) {
@@ -3611,6 +3651,71 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     this.costs.removeMessageCost(id)
   }
 
+  private async dispatchSendCommand(message: {
+    command: string
+    arguments?: string
+    messageID?: unknown
+    sessionID?: string
+    draftID?: unknown
+    providerID?: string
+    modelID?: string
+    agent?: string
+    variant?: string
+    files?: unknown
+    agentManagerContext?: unknown
+    contextDirectory?: unknown
+  }): Promise<void> {
+    const msg = message as typeof message & ContextMessage
+    await this.handleSendCommand(
+      message.command,
+      message.arguments ?? "",
+      typeof message.messageID === "string" ? message.messageID : undefined,
+      message.sessionID,
+      typeof message.draftID === "string" ? message.draftID : undefined,
+      message.providerID,
+      message.modelID,
+      message.agent,
+      message.variant,
+      parseMessageFiles(message.files),
+      typeof message.agentManagerContext === "string" ? message.agentManagerContext : undefined,
+      typeof msg.contextDirectory === "string" ? msg.contextDirectory : undefined,
+    )
+  }
+
+  private async dispatchSendMessage(message: {
+    text: string
+    messageID?: unknown
+    sessionID?: string
+    draftID?: unknown
+    providerID?: string
+    modelID?: string
+    agent?: string
+    variant?: string
+    files?: unknown
+    review?: unknown
+    agentManagerContext?: unknown
+    contextDirectory?: unknown
+    a2aExperts?: PrefExpert[]
+    a2aExpert?: PrefExpert
+  }): Promise<void> {
+    const msg = message as typeof message & ContextMessage
+    await this.handleSendMessage(
+      message.text,
+      typeof message.messageID === "string" ? message.messageID : undefined,
+      message.sessionID,
+      typeof message.draftID === "string" ? message.draftID : undefined,
+      message.providerID,
+      message.modelID,
+      message.agent,
+      message.variant,
+      parseMessageFiles(message.files),
+      parseReview(message.review, message.text),
+      typeof message.agentManagerContext === "string" ? message.agentManagerContext : undefined,
+      typeof msg.contextDirectory === "string" ? msg.contextDirectory : undefined,
+      prefList(message.a2aExperts, message.a2aExpert),
+    )
+  }
+
   private async handleSendMessage(
     text: string,
     messageID?: string,
@@ -3624,6 +3729,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     review?: ReviewMessageData,
     context?: string,
     contextDirectory?: string,
+    a2aExperts?: Array<{ agentId: string; name: string; description?: string }>,
   ): Promise<void> {
     if (!this.client) {
       this.postMessage({
@@ -3656,7 +3762,13 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
           parts.push({ type: "file", mime: f.mime, url: f.url, filename: f.filename, source: f.source })
         }
       }
-      parts.push({ type: "text", text, metadata: review ? reviewMetadata(review) : undefined })
+      const { expertPromptHint } = await import("./a2a/client")
+      const prefs: string[] = []
+      for (const expert of a2aExperts ?? []) {
+        if (expert.agentId && expert.name) prefs.push(expertPromptHint(expert))
+      }
+      const body = prefs.length > 0 ? `${prefs.join("\n\n")}\n\n${text}` : text
+      parts.push({ type: "text", text: body, metadata: review ? reviewMetadata(review) : undefined })
 
       await this.requirements.assertAgentRequirements(agent, dir)
       const editorContext = await this.gatherEditorContext(dir)
@@ -3699,6 +3811,410 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
         messageID,
         files,
         review,
+      })
+    }
+  }
+
+  private async fetchAndSendA2AExperts(): Promise<void> {
+    try {
+      const { listA2AExperts } = await import("./a2a/client")
+      const experts = await listA2AExperts()
+      this.postMessage({ type: "a2aExpertsLoaded", experts })
+    } catch (error) {
+      this.postMessage({
+        type: "a2aExpertsLoaded",
+        experts: [],
+        error: getErrorMessage(error) || "Failed to load A2A experts",
+      })
+    }
+  }
+
+  private async fetchAndSendMulticaIssues(): Promise<void> {
+    const { loadMulticaConfig, multicaConfigured } = await import("./multica/config")
+    const cfg = loadMulticaConfig()
+    if (!multicaConfigured(cfg)) {
+      this.postMessage({
+        type: "multicaIssuesLoaded",
+        issues: [],
+        configured: false,
+        demo: true,
+        error:
+          "未配置 Multica。请在 ~/.config/kilo/kilo.jsonc 增加 multica.token 与 workspaceId/workspaceSlug，或设置 MULTICA_TOKEN。",
+      })
+      return
+    }
+    try {
+      const { listAssignedIssues } = await import("./multica/client")
+      const issues = await listAssignedIssues()
+      this.postMessage({ type: "multicaIssuesLoaded", issues, configured: true, demo: false })
+    } catch (error) {
+      this.postMessage({
+        type: "multicaIssuesLoaded",
+        issues: [],
+        configured: true,
+        demo: false,
+        error: getErrorMessage(error) || "Failed to load Multica issues",
+      })
+    }
+  }
+
+  private async handleUpdateMulticaIssueStatus(message: {
+    issueId?: unknown
+    status?: unknown
+  }): Promise<void> {
+    const issueId = typeof message.issueId === "string" ? message.issueId : ""
+    const status = typeof message.status === "string" ? message.status : ""
+    if (!issueId || !status) {
+      this.postMessage({ type: "multicaIssueUpdated", issueId, error: "Missing issueId or status" })
+      return
+    }
+    try {
+      const { IssueStatus, updateIssueStatus } = await import("./multica/client")
+      const parsed = IssueStatus.safeParse(status)
+      if (!parsed.success) {
+        this.postMessage({ type: "multicaIssueUpdated", issueId, error: `Invalid status: ${status}` })
+        return
+      }
+      const issue = await updateIssueStatus(issueId, parsed.data)
+      this.postMessage({ type: "multicaIssueUpdated", issueId, issue })
+    } catch (error) {
+      this.postMessage({
+        type: "multicaIssueUpdated",
+        issueId,
+        error: getErrorMessage(error) || "Failed to update issue",
+      })
+    }
+  }
+
+  private async handlePostMulticaComment(message: {
+    issueId?: unknown
+    content?: unknown
+    commentType?: unknown
+  }): Promise<void> {
+    const issueId = typeof message.issueId === "string" ? message.issueId : ""
+    const content = typeof message.content === "string" ? message.content.trim() : ""
+    const commentType =
+      message.commentType === "progress_update" ? ("progress_update" as const) : ("comment" as const)
+    if (!issueId || !content) {
+      this.postMessage({
+        type: "multicaCommentPosted",
+        issueId,
+        success: false,
+        error: "Missing issueId or content",
+      })
+      return
+    }
+    try {
+      const { postComment } = await import("./multica/client")
+      await postComment(issueId, content, commentType)
+      this.postMessage({ type: "multicaCommentPosted", issueId, success: true })
+    } catch (error) {
+      this.postMessage({
+        type: "multicaCommentPosted",
+        issueId,
+        success: false,
+        error: getErrorMessage(error) || "Failed to post comment",
+      })
+    }
+  }
+
+  private async fetchAndSendSkillHub(): Promise<void> {
+    const { listLocalSkillInstalls, installStatus } = await import("./a2a/skillhub-install")
+    const root = this.workspaceRoot()
+    const locals = root ? listLocalSkillInstalls(root) : []
+    const bySlug = new Map(locals.map((item) => [item.slug, item]))
+
+    const localOnly = () =>
+      locals.map((local) => ({
+        id: local.slug,
+        slug: local.slug,
+        name: local.name || local.slug,
+        description: local.description || "",
+        version: local.version,
+        origin: "local" as const,
+        installStatus: "installed" as const,
+        localVersion: local.version,
+        localPath: local.path,
+      }))
+
+    try {
+      const { listSkillHub } = await import("./a2a/skillhub")
+      const skills = await listSkillHub()
+      type HubRow = {
+        id: string
+        slug: string
+        name: string
+        description: string
+        version?: string
+        source?: string
+        accessLevel?: string
+        categoryName?: string
+        authorDisplayName?: string
+        downloadCount?: number
+        invokeCount?: number
+        starCount?: number
+        inLibrary?: boolean
+        origin: "store" | "local"
+        installStatus: "missing" | "installed" | "update"
+        localVersion?: string
+        localPath?: string
+      }
+      const merged: HubRow[] = skills.map((skill) => {
+        const local = bySlug.get(skill.slug)
+        const status = installStatus(skill.version, local)
+        return {
+          ...skill,
+          origin: "store" as const,
+          installStatus: status,
+          localVersion: local?.version,
+          localPath: local?.path,
+        }
+      })
+      const seen = new Set(merged.map((skill) => skill.slug))
+      for (const local of locals) {
+        if (seen.has(local.slug)) continue
+        merged.push({
+          id: local.slug,
+          slug: local.slug,
+          name: local.name || local.slug,
+          description: local.description || "",
+          version: local.version,
+          origin: "local",
+          installStatus: "installed",
+          localVersion: local.version,
+          localPath: local.path,
+        })
+      }
+      this.postMessage({ type: "skillHubLoaded", skills: merged })
+    } catch (error) {
+      this.postMessage({
+        type: "skillHubLoaded",
+        skills: localOnly(),
+        error: getErrorMessage(error) || "Failed to load SkillHub",
+      })
+    }
+  }
+
+  private async reloadSkillsDiscovery(): Promise<{ ok: boolean; busy?: boolean; error?: string }> {
+    if (!this.client) return { ok: false, error: "Not connected to CLI backend" }
+    const dir = this.getWorkspaceDirectory(this.currentSession?.id)
+    try {
+      await this.client.instance.reload({ directory: dir }, { throwOnError: true })
+      this.clearCommandsCache()
+      this.fetchAndSendSkills().catch((e) => console.error("[Kilo New] fetchAndSendSkills after skill install:", e))
+      return { ok: true }
+    } catch (err) {
+      const cause = err instanceof Error ? err.cause : undefined
+      const status =
+        cause && typeof cause === "object" && "status" in cause ? (cause as { status?: number }).status : undefined
+      if (status === 409) {
+        return { ok: false, busy: true, error: "会话运行中无法刷新 Skill 发现，请结束后再试或手动 Reload。" }
+      }
+      return { ok: false, error: getErrorMessage(err) || "instance.reload failed" }
+    }
+  }
+
+  private workspaceRoot(): string | undefined {
+    const override = this.opts.rootDirectory?.()
+    if (override) return override
+    const folders = vscode.workspace.workspaceFolders
+    if (folders && folders.length > 0) return folders[0]!.uri.fsPath
+    return undefined
+  }
+
+  private async handleInstallSkillHub(slug: string): Promise<void> {
+    if (!slug) {
+      this.postMessage({ type: "skillHubInstallResult", slug: "", success: false, error: "Missing skill slug" })
+      return
+    }
+    const root = this.workspaceRoot()
+    if (!root) {
+      this.postMessage({
+        type: "skillHubInstallResult",
+        slug,
+        success: false,
+        error: "请先打开工程文件夹，再安装 Skill（安装到工作区 .kilo/skills）。",
+      })
+      return
+    }
+    const { installSkillFromHub, installStatus } = await import("./a2a/skillhub-install")
+    const result = await installSkillFromHub(root, slug)
+    if (!result.success) {
+      this.postMessage({
+        type: "skillHubInstallResult",
+        slug,
+        success: false,
+        error: result.error || "Install failed",
+      })
+      return
+    }
+    const reload = await this.reloadSkillsDiscovery()
+    if (!reload.ok) {
+      this.postMessage({
+        type: "skillHubInstallResult",
+        slug,
+        success: false,
+        reloadPending: !!reload.busy,
+        error: reload.error || "Reload failed",
+        installStatus: result.install ? installStatus(result.install.version, result.install) : "installed",
+        localVersion: result.install?.version,
+        localPath: result.install?.path,
+      })
+      await this.fetchAndSendSkillHub()
+      return
+    }
+    this.postMessage({
+      type: "skillHubInstallResult",
+      slug,
+      success: true,
+      installStatus: "installed",
+      localVersion: result.install?.version,
+      localPath: result.install?.path,
+    })
+    await this.fetchAndSendSkillHub()
+  }
+
+  private async handleUninstallSkillHub(slug: string): Promise<void> {
+    if (!slug) {
+      this.postMessage({ type: "skillHubInstallResult", slug: "", success: false, error: "Missing skill slug" })
+      return
+    }
+    const root = this.workspaceRoot()
+    if (!root) {
+      this.postMessage({
+        type: "skillHubInstallResult",
+        slug,
+        success: false,
+        error: "请先打开工程文件夹，再卸载 Skill。",
+      })
+      return
+    }
+    const pick = await vscode.window.showWarningMessage(
+      `卸载 Skill「${slug}」？将删除工作区 .kilo/skills/${slug}/。`,
+      { modal: true },
+      "卸载",
+    )
+    if (pick !== "卸载") {
+      this.postMessage({ type: "skillHubInstallResult", slug, success: false, error: "cancelled" })
+      return
+    }
+    const { uninstallLocalSkill } = await import("./a2a/skillhub-install")
+    const result = uninstallLocalSkill(root, slug)
+    if (!result.success) {
+      this.postMessage({
+        type: "skillHubInstallResult",
+        slug,
+        success: false,
+        error: result.error || "Uninstall failed",
+      })
+      return
+    }
+    const reload = await this.reloadSkillsDiscovery()
+    if (!reload.ok) {
+      this.postMessage({
+        type: "skillHubInstallResult",
+        slug,
+        success: false,
+        reloadPending: !!reload.busy,
+        error: reload.error || "Reload failed",
+        installStatus: "missing",
+      })
+      await this.fetchAndSendSkillHub()
+      return
+    }
+    this.postMessage({
+      type: "skillHubInstallResult",
+      slug,
+      success: true,
+      installStatus: "missing",
+    })
+    await this.fetchAndSendSkillHub()
+  }
+
+  private async syncAndSendProjectPolicy(opts?: {
+    mode?: string
+    expertId?: string
+    force?: boolean
+    /** Auto sync with no folder: skip without error UI */
+    quiet?: boolean
+  }): Promise<void> {
+    const root = this.workspaceRoot()
+    if (!root) {
+      if (opts?.quiet) return
+      this.postMessage({
+        type: "projectPolicyLoaded",
+        status: "error",
+        packs: [],
+        rules: [],
+        syncedAt: "",
+        rulesDir: ".kilo/rules/bspbuddy",
+        error: "请先打开工程文件夹，再同步项目策略（写入工作区 .kilo/rules）。",
+      })
+      return
+    }
+
+    const { readLocalPolicyManifest, applyResolvedPolicy, fallbackProjectKey, toStalePreview, listMissingPolicyFiles } =
+      await import("./a2a/policy-sync")
+    const local = readLocalPolicyManifest(root)
+
+    // Missing required/synced files → always re-apply
+    const missing = local?.missingFiles?.length ? local.missingFiles : []
+    const force = opts?.force === true || missing.length > 0
+
+    if (!force && local) {
+      this.postMessage({ type: "projectPolicyLoaded", ...local })
+    }
+
+    try {
+      const { fetchResolvedPolicy, normalizeProjectKey } = await import("./a2a/policy")
+      const remote = await this.getGitRemoteUrl()
+      const projectKey = remote ? normalizeProjectKey(remote) : fallbackProjectKey(root)
+      const policy = await fetchResolvedPolicy({
+        projectKey,
+        mode: opts?.mode,
+        expertId: opts?.expertId,
+      })
+
+      if (!force && local?.policyVersion && local.policyVersion === policy.policy_version) {
+        const stillMissing = listMissingPolicyFiles(
+          root,
+          (policy.rules ?? []).map((rule) => rule.slug),
+        )
+        if (stillMissing.length === 0) {
+          this.postMessage({
+            type: "projectPolicyLoaded",
+            ...local,
+            status: "synced",
+            projectKey,
+            error: undefined,
+            missingFiles: undefined,
+          })
+          return
+        }
+      }
+
+      if (!force && local?.policyVersion && local.policyVersion !== policy.policy_version) {
+        this.postMessage({
+          type: "projectPolicyLoaded",
+          ...toStalePreview(local, policy.policy_version),
+          projectKey,
+        })
+        return
+      }
+
+      const result = applyResolvedPolicy(root, policy)
+      this.postMessage({ type: "projectPolicyLoaded", ...result })
+    } catch (error) {
+      this.postMessage({
+        type: "projectPolicyLoaded",
+        status: "error",
+        packs: local?.packs ?? [],
+        rules: local?.rules ?? [],
+        policyVersion: local?.policyVersion,
+        projectKey: local?.projectKey,
+        syncedAt: new Date().toISOString(),
+        rulesDir: ".kilo/rules/bspbuddy",
+        error: getErrorMessage(error) || "Failed to sync project policy",
       })
     }
   }
@@ -4004,13 +4520,13 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
 
   /**
    * Handle a generic setting update from the webview.
-   * The key uses dot notation relative to `kilo-code.new` (e.g. "browserAutomation.enabled").
+   * The key uses dot notation relative to `tsbuddy.new` (e.g. "browserAutomation.enabled").
    */
   private async handleUpdateSetting(key: string, value: unknown): Promise<void> {
     if (key === "maxCost") {
       const normalized = this.setMaxCost(value)
       await vscode.workspace
-        .getConfiguration("kilo-code.new")
+        .getConfiguration("tsbuddy.new")
         .update("maxCost", normalized, vscode.ConfigurationTarget.Global)
       for (const sid of this.trackedSessionIds) {
         const oldLimit = this.activeAlerts.get(sid)
@@ -4027,7 +4543,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     if (section === "autocomplete" && !validAutocompleteSetting(leaf, value)) return
     if (section === "indexing" && !validIndexingSetting(leaf, value)) return
     if (section === "chat" && !validChatSetting(leaf, value)) return
-    const config = vscode.workspace.getConfiguration(`kilo-code.new${section ? `.${section}` : ""}`)
+    const config = vscode.workspace.getConfiguration(`tsbuddy.new${section ? `.${section}` : ""}`)
     // Normalize a webview-side clear to `undefined` so VS Code removes the
     // key from settings.json rather than persisting a literal `null`. This
     // lets the runtime fall back to the resolved default.
@@ -4037,9 +4553,9 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
   }
 
   /**
-   * Reset all "kilo-code.new.*" extension settings to their defaults by reading
+   * Reset all "tsbuddy.new.*" extension settings to their defaults by reading
    * contributes.configuration from the extension's package.json at runtime.
-   * Only resets settings under the "kilo-code.new." namespace to avoid touching
+   * Only resets settings under the "tsbuddy.new." namespace to avoid touching
    * settings from the previous version of the extension which shares the same
    * extension ID and "kilo-code.*" namespace.
    */
@@ -4051,8 +4567,8 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
     )
     if (confirmed !== "Reset") return
 
-    const prefix = "kilo-code.new."
-    const ext = vscode.extensions.getExtension("kilocode.kilo-code")
+    const prefix = "tsbuddy.new."
+    const ext = vscode.extensions.getExtension("tsbuddy.tsbuddy-code")
     const properties = ext?.packageJSON?.contributes?.configuration?.properties as Record<string, unknown> | undefined
     if (!properties) return
 
@@ -4099,7 +4615,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
    * Read the current browser automation settings and push them to the webview.
    */
   private sendBrowserSettings(): void {
-    const config = vscode.workspace.getConfiguration("kilo-code.new.browserAutomation")
+    const config = vscode.workspace.getConfiguration("tsbuddy.new.browserAutomation")
     this.postMessage({
       type: "browserSettingsLoaded",
       settings: {
@@ -4114,7 +4630,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
    * Read the current Claude Code compatibility setting and push it to the webview.
    */
   private sendClaudeCompatSetting(): void {
-    const enabled = vscode.workspace.getConfiguration("kilo-code.new").get<boolean>("claudeCodeCompat", false)
+    const enabled = vscode.workspace.getConfiguration("tsbuddy.new").get<boolean>("claudeCodeCompat", false)
     this.postMessage({
       type: "claudeCompatSettingLoaded",
       enabled: enabled ?? false,
@@ -4923,6 +5439,7 @@ export class KiloProvider implements vscode.WebviewViewProvider, TelemetryProper
       // VS Code's native toolbar (restored in package.json) works everywhere.
       topBar: this.opts.hideTopBar !== true && isCursorHost(),
       topBarSurface: this.opts.topBarSurface === "tab" ? "tab_title" : "sidebar_title",
+      surface: this.opts.surface,
     })
   }
 

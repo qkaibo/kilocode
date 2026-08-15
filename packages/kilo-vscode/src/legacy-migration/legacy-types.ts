@@ -3,8 +3,8 @@
  *
  * These types represent the shapes stored in VS Code SecretStorage and on disk
  * by the legacy extension (kilocode.kilo-code v5.x, a Roo Code fork).
- * They are intentionally loose (allowing [key: string]: unknown) to tolerate
- * schema drift between legacy versions.
+ * Current marketplace identity is tsbuddy.tsbuddy-code; these shapes are only
+ * for reading old data during migration.
  */
 
 // ---------------------------------------------------------------------------

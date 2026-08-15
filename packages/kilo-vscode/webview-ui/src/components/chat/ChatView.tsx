@@ -16,6 +16,7 @@ import { TaskHeader } from "./TaskHeader"
 import { MessageList } from "./MessageList"
 import { AgentRequirements } from "./AgentRequirements"
 import { PromptInput } from "./PromptInput"
+import { ChatContextStrip } from "./ChatContextStrip"
 import { PermissionDock } from "./PermissionDock"
 import { StartupErrorBanner } from "./StartupErrorBanner"
 import { SessionTabStrip } from "./SessionTabStrip"
@@ -381,6 +382,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
               {renderActions(hasMessages())}
             </Show>
             <Show when={!props.readonly}>
+              <ChatContextStrip />
               <PromptInput
                 blocked={blocked}
                 blockedReason={requirementReason}

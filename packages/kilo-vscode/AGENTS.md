@@ -170,7 +170,7 @@ Extension-side code lives in `src/agent-manager/`, webview code in `webview-ui/a
 
 ### Multi-project migration
 
-Multi-project Agent Manager is an incremental migration behind the application-scoped `kilo-code.new.experimental.multiProject` flag (default `false`); flag-off behavior must remain unchanged. The project registry/contexts, per-project state and session routing, project sidebar, sections and drag-and-drop, progress/persistence, and project-targeted worktree creation are implemented.
+Multi-project Agent Manager is an incremental migration behind the application-scoped `tsbuddy.new.experimental.multiProject` flag (default `false`); flag-off behavior must remain unchanged. The project registry/contexts, per-project state and session routing, project sidebar, sections and drag-and-drop, progress/persistence, and project-targeted worktree creation are implemented.
 
 It is not yet a complete convergence: audit every operation for explicit project/worktree/session routing, finish immutable project-bound Settings and machine-local indexing consent, harden canonical Git identity and multi-window route ownership, and replace the duplicate `SidebarBody`/`ProjectSidebarBody` implementations with one shared body. Full two-project E2E and legacy-parity coverage is still incomplete.
 
@@ -210,8 +210,11 @@ Generated screenshot baselines live under `packages/kilo-docs/public/img/screens
 
 ## Naming Conventions
 
-- All VSCode commands must use `kilo-code.new.` prefix (not `kilo-code.`)
-- All view IDs must use `kilo-code.new.` prefix, **except** the sidebar view which uses `kilo-code.SidebarProvider` to preserve user sidebar position when upgrading from the legacy extension
+- Marketplace extension ID: **`tsbuddy.tsbuddy-code`** (`publisher`=`tsbuddy`, `name`=`tsbuddy-code`)
+- All VSCode commands must use `tsbuddy.new.` prefix (not `kilo-code.` / not upstream `kilocode.kilo-code`)
+- All view IDs must use `tsbuddy.new.` prefix; sidebar view id is `tsbuddy.SidebarProvider`
+- Settings namespace: `tsbuddy.new.*`
+- Qoder/VS Code hot-replace dist: `…/extensions/tsbuddy.tsbuddy-code-<version>-*/dist/` (not `kilocode.kilo-code-*`)
 
 ## Kilocode Change Markers
 

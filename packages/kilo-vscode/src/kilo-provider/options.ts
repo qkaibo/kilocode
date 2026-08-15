@@ -41,4 +41,6 @@ export type KiloProviderOptions = {
   hideTopBar?: boolean
   /** Reports "Open in Tab" as the top bar's telemetry surface instead of the sidebar default. */
   topBarSurface?: "tab"
+  /** Dedicated webview surface (injected as `window.KILO_SURFACE`). */
+  surface?: "tasks-board"
 }

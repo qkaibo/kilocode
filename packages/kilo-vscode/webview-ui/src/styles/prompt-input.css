@@ -2,6 +2,87 @@
    Prompt Input
    ============================================ */
 
+/* Context chips sit above the composer (outside its border), same width */
+.chat-context-strip {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  align-content: flex-start;
+  gap: 4px;
+  min-width: 0;
+  max-height: 52px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  margin-bottom: 6px;
+  padding: 0 2px;
+}
+
+.chat-context-chip {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 3px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 9.5rem;
+  min-width: 0;
+  height: 22px;
+  padding: 0 2px 0 6px;
+  border: 1px solid var(--border-weak-base, rgba(128, 128, 128, 0.28));
+  border-radius: 4px;
+  background: var(--vscode-badge-background, rgba(127, 127, 127, 0.18));
+  color: var(--vscode-badge-foreground, var(--vscode-foreground));
+  line-height: 1;
+}
+
+.chat-context-chip :is([data-component="icon"]) {
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  opacity: 0.8;
+}
+
+.chat-context-chip__icon,
+.chat-context-chip :is([data-slot="icon-svg"]) {
+  width: 12px !important;
+  height: 12px !important;
+}
+
+.chat-context-chip__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--kilo-font-size-11, 11px);
+  font-weight: 500;
+}
+
+.chat-context-chip__clear {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  opacity: 0.65;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chat-context-chip__clear:hover {
+  opacity: 1;
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.22));
+}
+
 .prompt-input-container {
   position: relative;
   margin: 12px;
